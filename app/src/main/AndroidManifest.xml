@@ -1,23 +1,61 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:tools="http://schemas.android.com/tools">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- 在 127.0.0.1 上开监听（即使只听回环也需要 INTERNET） -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- 可选：授权后服务才能在后台拉起透明 Activity 做实时读取 -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+
+    <!--
+        给第三方 App 的桥接权限。Android 没有可供普通 App 申请的
+        READ_CLIPBOARD/WRITE_CLIPBOARD 运行时权限，因此这里自定义两个
+        normal 级权限，第三方在自己的清单里声明后即可自动获得授权。
+    -->
+    <permission
+        android:name="cn.hy.clipbridge.permission.READ_CLIP"
+        android:label="读取剪贴桥数据"
+        android:protectionLevel="normal" />
+    <permission
+        android:name="cn.hy.clipbridge.permission.WRITE_CLIP"
+        android:label="写入剪贴桥数据"
+        android:protectionLevel="normal" />
 
     <application
         android:allowBackup="false"
         android:label="@string/app_name"
-        android:description="@string/module_desc"
-        android:theme="@android:style/Theme.Material.Light.NoActionBar"
-        tools:ignore="MissingApplicationIcon,GoogleAppIndexingWarning">
+        android:supportsRtl="true"
+        android:theme="@style/AppTheme">
 
         <activity
             android:name=".MainActivity"
-            android:exported="true"
-            android:label="@string/app_name">
+            android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-    </application>
 
+        <activity
+            android:name=".CaptureActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@style/CaptureTheme" />
+
+        <service
+            android:name=".BridgeService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
+        <provider
+            android:name=".ClipboardProvider"
+            android:authorities="cn.hy.clipbridge.clip"
+            android:exported="true"
+            android:readPermission="cn.hy.clipbridge.permission.READ_CLIP"
+            android:writePermission="cn.hy.clipbridge.permission.WRITE_CLIP" />
+    </application>
 </manifest>

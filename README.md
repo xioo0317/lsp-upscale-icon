@@ -1,88 +1,139 @@
-# UpscaleIcon · ColorOS 大图标放大模块
+# 剪贴桥 ClipBridge
 
-把 OPPO/一加 ColorOS **系统桌面 17.3.12** 的 `2x1 / 1x2 / 2x2` 大图标，从「读取主题专供素材 + 形状 mask + 材质高光层合成」改为**直接把原 1×1 图标等比放大**。
+一个极简的 Android 小应用：读写本机剪贴板，并对外提供一个通道，让脚本 / 第三方程序获取剪贴板内容用于转发。
 
-基于 **libxposed 现代 Xposed API**（[libxposed/api](https://github.com/libxposed/api)），不使用旧的 `XposedBridge` / `XposedHelpers` / `IXposedHookLoadPackage`。
+- 读取剪贴板（App 位于前台时）
+- 写入剪贴板（任何时刻）
+- 通道一：本机 HTTP 服务 `http://127.0.0.1:8737`（适合 shell / Termux / adb / 跨设备脚本）
+- 通道二：ContentProvider `content://cn.hy.clipbridge.clip/clipboard`（适合其他 Android App）
+- 通道访问带有随机令牌校验，HTTP 仅监听回环地址
 
-> 状态：静态反编译推导 + 本地编译通过；**未上机验证**。宿主类名/方法名/字段名来自 R8 后的 17.3.12，其他版本需重新核对。
+> 编译通过（AGP 8.7.3 / JDK 17 / compileSdk 35），产物为 debug 签名，未在真机验证。
 
-## 原理
+## 关于「剪贴板权限」
 
-宿主的 2x1/2x2 大图标由 `com.android.common.util.i6`（IconUtils）统一合成：
+Android **没有**面向普通 App 的 `READ_CLIPBOARD` / `WRITE_CLIPBOARD` 运行时权限：
 
+- 读写的真正限制不是权限，而是 Android 10+ 的**前台限制**——只有持有焦点的 App（或默认输入法）才能读取剪贴板；
+- 写入不受前台限制，后台也能写。
+
+因此本项目：
+
+| 权限 | 作用 |
+| --- | --- |
+| `INTERNET` | 绑定 127.0.0.1 监听（仅回环也需要） |
+| `FOREGROUND_SERVICE` / `FOREGROUND_SERVICE_DATA_SYNC` | 让 HTTP 通道常驻 |
+| `POST_NOTIFICATIONS` | 前台服务通知（Android 13+ 可选） |
+| `SYSTEM_ALERT_WINDOW` | **可选**。授权后，后台可通过透明 Activity 抢一次焦点做实时读取 |
+| `cn.hy.clipbridge.permission.READ_CLIP` | 自定义 normal 权限，第三方读取 Provider 用 |
+| `cn.hy.clipbridge.permission.WRITE_CLIP` | 自定义 normal 权限，第三方写入 Provider 用 |
+
+第三方 App 只需在自己的 `AndroidManifest.xml` 里声明，即可自动获得自定义权限：
+
+```xml
+<uses-permission android:name="cn.hy.clipbridge.permission.READ_CLIP" />
+<uses-permission android:name="cn.hy.clipbridge.permission.WRITE_CLIP" />
 ```
-BubbleTextView → IconUtils.W() / r()
-  → com.android.common.util.i6.C(Context, IconFormat, ComponentName) → Drawable
-  → tr.k → tr.m.n0() → 读 /data/oplus/uxicons/<pkg>/..._2x2.png
-  → 形状 mask + 渐变背景 + 材质高光层 → AdaptiveIconDrawable
-```
 
-本模块在 `i6.C(...)`（主链路）与 `i6.r(...)`（大文件夹容器链路）上挂 `Hooker.intercept`：
-
-- 目标 span > 1×1 时，从 `IconFormat` 里取出已缓存的原 1×1 图标 `Bitmap`，等比放大居中，返回一个 `AdaptiveIconDrawable`，**不调用 `chain.proceed()`** → 整条主题素材链被跳过；
-- 1×1、参数缺失、取图失败时调用 `chain.proceed()` 放行原逻辑；
-- 所有异常都在 hook 内吞掉并记录，绝不把异常抛给宿主。
-
-## API 版本
-
-`module.prop` 中 `minApiVersion=101`；`targetApiVersion` 与编译依赖保持一致：
-
-| 变体 | 依赖 | targetApiVersion |
-| --- | --- | --- |
-| API 101（默认，用户指定） | `io.github.libxposed:api:101.0.1` | 101 |
-| API 102（libxposed 当前版） | `io.github.libxposed:api:102.0.0` | 102 |
-
-101 与 102 的 `hook(Executable).intercept(Hooker)` 链式签名一致，本模块只使用 101 就存在的接口，因此两个变体共用同一份源码。CI 用矩阵同时产出两个构件。
+> 注意：normal 权限会在安装时自动授予，所以它只是「显式声明」级别的门槛；HTTP 通道的令牌才是真正的访问控制。
 
 ## 构建
 
 ```bash
-# 需要 JDK 17+、Android SDK 35
-./gradlew :app:assembleRelease -PxposedApiVersion=101.0.1 -PxposedTargetApi=101
-
-# 102 变体
-./gradlew :app:assembleRelease -PxposedApiVersion=102.0.0 -PxposedTargetApi=102
+# 需要 JDK 17+、Android SDK（compileSdk 35）
+./gradlew :app:assembleRelease
 ```
 
-产物在 `app/build/outputs/apk/release/`。Release 用 `signingConfigs.debug` 签名，可直接安装（正式发布请换成自己的 keystore）。
+产物：`app/build/outputs/apk/release/app-release.apk`（debug 证书签名，可直接安装；正式发布请换成自己的 keystore）。
 
-CI（`.github/workflows/build.yml`）在 push / PR / tag 时自动构建，会**校验 APK 内确实包含 `META-INF/xposed/{module.prop,java_init.list,scope.list}`**，再上传 APK artifact；打 `v*` tag 时自动挂到 GitHub Release。
+## 使用
 
-## 安装
+1. 安装并打开「剪贴桥」；
+2. 点「启动通道」，按提示允许通知；
+3. 需要在**后台实时读取**时，再点「授予悬浮窗权限」，在系统设置里打开「显示在其他应用上层」；
+4. App 界面里会显示当前访问令牌（点「换新」可重置）。
 
-1. 设备需已安装支持 libxposed 现代 API 的框架（如 LSPosed v2.0.1+，其完整支持 API 101）；
-2. 安装本模块 APK；
-3. 在框架管理器启用模块，作用域勾选 **系统桌面 `com.android.launcher`**（`scope.list` 已固定，`staticScope=true`）；
-4. 强制停止桌面或重启。图标结果按尺寸缓存，**首次启用建议清除桌面数据**。
+### HTTP 通道
 
-## 模块元数据
+仅监听 `127.0.0.1:8737`，令牌可放在 `token` 查询参数、`X-Clip-Token` 头或 `Authorization: Bearer` 头。
 
-libxposed 现代 API 不用 `AndroidManifest.xml` 里的 `xposedmodule` meta-data，改用 `META-INF/xposed/` 下三个文件：
-
-| 文件 | 作用 |
+| 请求 | 说明 |
 | --- | --- |
-| `module.prop` | `minApiVersion` / `targetApiVersion` / `staticScope` |
-| `java_init.list` | 入口类，每行一个：`cn.hy.upscaleicon.ModuleMain` |
-| `scope.list` | 注入作用域：`com.android.launcher` |
+| `GET /clip?token=…` | 读取最近快照，返回 JSON：`ok/text/timeText/source` |
+| `GET /clip?raw=1&token=…` | 读取最近快照，直接返回纯文本 |
+| `GET /clip?live=1&token=…` | 实时读取（拉起透明 Activity 抢焦点，需悬浮窗权限，最长等待约 2.5s） |
+| `POST /clip?token=…` | 写入剪贴板，请求体为文本；`Content-Type: application/json` 时取 `{"text":"..."}` |
+| `DELETE /clip?token=…` | 清空剪贴板 |
+| `GET /health` | 健康检查，无需令牌 |
+
+同一台手机上，Termux 等脚本直接访问：
+
+```bash
+TOKEN=在App里看到的令牌
+curl "http://127.0.0.1:8737/clip?token=$TOKEN"
+curl "http://127.0.0.1:8737/clip?raw=1&live=1&token=$TOKEN"
+curl -X POST "http://127.0.0.1:8737/clip?token=$TOKEN" --data-binary @- <<'EOF'
+要写入剪贴板的文本
+EOF
+```
+
+电脑经 adb 转发：
+
+```bash
+adb forward tcp:8737 tcp:8737
+curl "http://127.0.0.1:8737/clip?token=…"
+```
+
+### ContentProvider 通道
+
+```bash
+adb shell content query --uri content://cn.hy.clipbridge.clip/clipboard
+```
+
+> `adb shell` 不属于第三方 App、没有声明自定义权限，因此该命令会被权限拦截。shell / 脚本场景请使用上面的 HTTP 通道。
+
+第三方 App 内（需声明 READ_CLIP / WRITE_CLIP）：
+
+```java
+// 读快照
+Cursor c = getContentResolver().query(
+        Uri.parse("content://cn.hy.clipbridge.clip/clipboard"),
+        null, null, null, null);
+// c 的列：_id, text, time, source
+
+// 写剪贴板
+ContentValues values = new ContentValues();
+values.put("text", "hello");
+getContentResolver().update(
+        Uri.parse("content://cn.hy.clipbridge.clip/clipboard"), values, null, null);
+```
+
+## 为什么读取需要「快照」
+
+Android 10+ 禁止后台应用读取剪贴板，前台服务也不行。所以：
+
+- **快照**：App 在前台时（进入界面、剪贴板变化）自动记录最近内容；`GET /clip` 返回它；
+- **实时读取**：`GET /clip?live=1` 会让服务拉起一个透明 Activity，短暂取得前台焦点后立即读取并退出。它需要悬浮窗权限（否则系统会拦截后台启动 Activity），期间屏幕可能闪一下；
+- **写入**：随时可用，`POST /clip` 不受限制。
+
+如果你的场景要求完全后台、无感地持续读取，Android 普通 App 做不到，需要输入法、无障碍方案之外的系统级权限（root / Shizuku / 厂商白名单）。
+
+## 安全提示
+
+- HTTP 只绑定 `127.0.0.1`，不对外网开放；但同机其他 App 也能访问本机端口，因此令牌必须保密；
+- 令牌保存在应用私有 `SharedPreferences` 中，可在界面点「换新」重置；
+- 剪贴板快照只保存在内存，进程结束即丢失；
+- Provider 的 `normal` 权限只能防止“完全不声明的 App”，不能阻止恶意应用主动声明。
 
 ## 目录
 
 ```
-app/src/main/java/cn/hy/upscaleicon/
-  ModuleMain.java   — 入口（extends XposedModule），按签名查找并 hook 宿主方法
-  IconScaler.java   — 原 1×1 图标等比放大，生成 AdaptiveIconDrawable
-  Reflect.java      — 纯 Java 反射，替代已移除的 XposedHelpers
-  MainActivity.java — 极简说明页
-app/src/main/resources/META-INF/xposed/ — 模块元数据（必须打进 APK）
-.github/workflows/build.yml            — CI 构建 + 自检 + 上传构件
+app/src/main/java/cn/hy/clipbridge/
+  MainActivity.java       界面：读写剪贴板、启停通道、令牌与用法
+  BridgeService.java      前台服务 + 极简 HTTP 服务器（127.0.0.1:8737）
+  CaptureActivity.java    透明 Activity：抢一次焦点做实时读取
+  ClipboardProvider.java  ContentProvider 通道
+  ClipStore.java          进程内剪贴板快照
+  BridgeSettings.java     端口与访问令牌
+app/src/main/AndroidManifest.xml   权限、组件声明
 ```
-
-## 风险
-
-- 模块**已本地编译通过、CI 双矩阵构建通过，但未上机验证**，视觉效果需真机确认是否还有高光层二次叠加；
-- R8 字段名（`f30742a`、`f30752k` 等）随桌面版本漂移，代码已带按类型的兜底，但仍建议按版本核对；
-- Hook 后需清桌面数据/重启桌面才会重新生成图标缓存。
-
-## 合规
-
-仅供个人设备上对自有应用进行界面定制与逆向学习使用。请遵守设备厂商条款与当地法律。
