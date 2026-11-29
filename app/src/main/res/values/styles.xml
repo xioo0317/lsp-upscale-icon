@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="AppTheme" parent="@android:style/Theme.Material" />
+    <style name="AppTheme" parent="@android:style/Theme.DeviceDefault.NoActionBar" />
 
     <!-- 透明、无动画的瞬时窗口：只为取得一次焦点去读剪贴板 -->
     <style name="CaptureTheme" parent="@android:style/Theme.Translucent.NoTitleBar">

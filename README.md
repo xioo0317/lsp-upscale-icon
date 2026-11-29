@@ -2,13 +2,27 @@
 
 一个极简的 Android 小应用：读写本机剪贴板，并对外提供一个通道，让脚本 / 第三方程序获取剪贴板内容用于转发。
 
+- 界面使用 [COUI-Kit](https://github.com/ItosEO/COUI-Kit)（ColorOS 风格 Jetpack Compose 组件）做**权限引导**与设置列表
 - 读取剪贴板（App 位于前台时）
 - 写入剪贴板（任何时刻）
 - 通道一：本机 HTTP 服务 `http://127.0.0.1:8737`（适合 shell / Termux / adb / 跨设备脚本）
 - 通道二：ContentProvider `content://cn.hy.clipbridge.clip/clipboard`（适合其他 Android App）
 - 通道访问带有随机令牌校验，HTTP 仅监听回环地址
 
-> 编译通过（AGP 8.7.3 / JDK 17 / compileSdk 35），产物为 debug 签名，未在真机验证。
+> 编译通过（AGP 9.4.1 / Gradle 9.6 / Kotlin 2.4.20 / compileSdk 37.2 / minSdk 31），产物为 debug 签名，未在真机验证。
+
+## 界面
+
+首页是 COUI-Kit 的设置列表风格权限引导：
+
+| 分组 | 条目 | 作用 |
+| --- | --- | --- |
+| 权限引导 | 通知权限 | 前台服务通知；Android 13+ 走运行时授权，之后跳系统设置 |
+| 权限引导 | 悬浮窗权限 | 打开 `MANAGE_OVERLAY_PERMISSION`，用于后台实时读取 |
+| 通道 | HTTP 服务 | 启动 / 停止 `127.0.0.1:8737` 服务 |
+| 通道 | 访问令牌 | 点按复制令牌 |
+| 剪贴板 | 最近快照 | 读取当前剪贴板到快照 |
+| 剪贴板 | 写入剪贴板 | COUI 输入弹窗，写入系统剪贴板 |
 
 ## 关于「剪贴板权限」
 
@@ -23,7 +37,7 @@ Android **没有**面向普通 App 的 `READ_CLIPBOARD` / `WRITE_CLIPBOARD` 运�
 | --- | --- |
 | `INTERNET` | 绑定 127.0.0.1 监听（仅回环也需要） |
 | `FOREGROUND_SERVICE` / `FOREGROUND_SERVICE_DATA_SYNC` | 让 HTTP 通道常驻 |
-| `POST_NOTIFICATIONS` | 前台服务通知（Android 13+ 可选） |
+| `POST_NOTIFICATIONS` | 前台服务通知（Android 13+） |
 | `SYSTEM_ALERT_WINDOW` | **可选**。授权后，后台可通过透明 Activity 抢一次焦点做实时读取 |
 | `cn.hy.clipbridge.permission.READ_CLIP` | 自定义 normal 权限，第三方读取 Provider 用 |
 | `cn.hy.clipbridge.permission.WRITE_CLIP` | 自定义 normal 权限，第三方写入 Provider 用 |
@@ -39,19 +53,23 @@ Android **没有**面向普通 App 的 `READ_CLIPBOARD` / `WRITE_CLIPBOARD` 运�
 
 ## 构建
 
+需要 JDK 25、Android SDK（compileSdk 37.2、build-tools 37.0.0）：
+
 ```bash
-# 需要 JDK 17+、Android SDK（compileSdk 35）
 ./gradlew :app:assembleRelease
 ```
 
 产物：`app/build/outputs/apk/release/app-release.apk`（debug 证书签名，可直接安装；正式发布请换成自己的 keystore）。
 
+> COUI-Kit 的要求：`minSdk 31`（Android 12+）、`compileSdk ≥ 37.1`、AGP ≥ 9.1.0。因此本项目最低支持 Android 12。
+
 ## 使用
 
 1. 安装并打开「剪贴桥」；
-2. 点「启动通道」，按提示允许通知；
-3. 需要在**后台实时读取**时，再点「授予悬浮窗权限」，在系统设置里打开「显示在其他应用上层」；
-4. App 界面里会显示当前访问令牌（点「换新」可重置）。
+2. 在「权限引导」里授予通知权限（Android 13+）；
+3. 点「HTTP 服务」启动通道；
+4. 需要后台实时读取时，再授予「悬浮窗权限」；
+5. 「访问令牌」点按复制，脚本请求时携带。
 
 ### HTTP 通道
 
@@ -121,7 +139,7 @@ Android 10+ 禁止后台应用读取剪贴板，前台服务也不行。所以�
 ## 安全提示
 
 - HTTP 只绑定 `127.0.0.1`，不对外网开放；但同机其他 App 也能访问本机端口，因此令牌必须保密；
-- 令牌保存在应用私有 `SharedPreferences` 中，可在界面点「换新」重置；
+- 令牌保存在应用私有 `SharedPreferences` 中，可在界面点按复制；
 - 剪贴板快照只保存在内存，进程结束即丢失；
 - Provider 的 `normal` 权限只能防止“完全不声明的 App”，不能阻止恶意应用主动声明。
 
@@ -129,7 +147,7 @@ Android 10+ 禁止后台应用读取剪贴板，前台服务也不行。所以�
 
 ```
 app/src/main/java/cn/hy/clipbridge/
-  MainActivity.java       界面：读写剪贴板、启停通道、令牌与用法
+  MainActivity.kt         COUI-Kit 权限引导界面（Compose）
   BridgeService.java      前台服务 + 极简 HTTP 服务器（127.0.0.1:8737）
   CaptureActivity.java    透明 Activity：抢一次焦点做实时读取
   ClipboardProvider.java  ContentProvider 通道
@@ -137,3 +155,7 @@ app/src/main/java/cn/hy/clipbridge/
   BridgeSettings.java     端口与访问令牌
 app/src/main/AndroidManifest.xml   权限、组件声明
 ```
+
+## 许可
+
+本项目自有代码仅供个人使用；界面组件 COUI-Kit 采用 MPL 2.0，参见其仓库 [NOTICE](https://github.com/ItosEO/COUI-Kit/blob/main/NOTICE)。

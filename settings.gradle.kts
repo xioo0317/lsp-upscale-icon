@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = 'ClipBridge'
-include ':app'
+rootProject.name = "ClipBridge"
+include(":app")
